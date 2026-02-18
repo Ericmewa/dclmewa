@@ -896,7 +896,6 @@ namespace NCBA.DCL.Migrations
                         .HasColumnType("longtext");
 
                     b.Property<Guid?>("UserId")
-                        .IsRequired()
                         .HasColumnType("char(36)");
 
                     b.HasKey("Id");
@@ -1543,8 +1542,7 @@ namespace NCBA.DCL.Migrations
                     b.HasOne("NCBA.DCL.Models.User", "User")
                         .WithMany("SSOLogs")
                         .HasForeignKey("UserId")
-                        .OnDelete(DeleteBehavior.SetNull)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.SetNull);
 
                     b.Navigation("Provider");
 

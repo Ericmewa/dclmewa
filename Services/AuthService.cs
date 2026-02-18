@@ -17,7 +17,7 @@ namespace NCBA.DCL.Services
             _jwtTokenGenerator = jwtTokenGenerator;
         }
 
-        public async Task<(int StatusCode, object Body)> RegisterAdminAsync(RegisterAuthDto dto)
+        public async Task<(int StatusCode, object Body)> RegisterAdminAsync(RegisterAdminRequest dto)
         {
             var exists = await _db.Users.FirstOrDefaultAsync(u => u.Email == dto.Email);
             if (exists != null)
@@ -35,7 +35,7 @@ namespace NCBA.DCL.Services
             return (201, new { message = "Admin registered", admin });
         }
 
-        public async Task<(int StatusCode, object Body)> LoginAsync(LoginAuthDto dto)
+        public async Task<(int StatusCode, object Body)> LoginAsync(LoginRequest dto)
         {
             var user = await _db.Users.FirstOrDefaultAsync(u => u.Email == dto.Email);
             if (user == null)

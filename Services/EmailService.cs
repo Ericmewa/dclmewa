@@ -15,6 +15,7 @@ public class EmailService : IEmailService
     private readonly string? _smtpPass;
     private readonly bool _smtpSecure;
     private readonly string? _emailFrom;
+    private readonly string _loginUrl;
 
     public EmailService(ILogger<EmailService> logger, IConfiguration configuration)
     {
@@ -22,12 +23,50 @@ public class EmailService : IEmailService
         _configuration = configuration;
 
         // Read SMTP configuration from environment or appsettings
-        _smtpHost = configuration["EmailSettings:SmtpHost"] ?? Environment.GetEnvironmentVariable("SMTP_HOST");
-        _smtpPort = int.TryParse(configuration["EmailSettings:SmtpPort"] ?? Environment.GetEnvironmentVariable("SMTP_PORT"), out var port) ? port : 587;
-        _smtpUser = configuration["EmailSettings:SmtpUser"] ?? Environment.GetEnvironmentVariable("SMTP_USER");
-        _smtpPass = configuration["EmailSettings:SmtpPass"] ?? Environment.GetEnvironmentVariable("SMTP_PASS");
-        _smtpSecure = (configuration["EmailSettings:SmtpSecure"] ?? Environment.GetEnvironmentVariable("SMTP_SECURE") ?? "false").Equals("true", StringComparison.OrdinalIgnoreCase);
-        _emailFrom = configuration["EmailSettings:EmailFrom"] ?? Environment.GetEnvironmentVariable("EMAIL_FROM");
+        _smtpHost =
+            configuration["EmailSettings:SmtpHost"]
+            ?? Environment.GetEnvironmentVariable("SMTP_HOST")
+            ?? Environment.GetEnvironmentVariable("EMAIL_HOST");
+
+        var smtpPortRaw =
+            configuration["EmailSettings:SmtpPort"]
+            ?? Environment.GetEnvironmentVariable("SMTP_PORT")
+            ?? Environment.GetEnvironmentVariable("EMAIL_PORT");
+        _smtpPort = int.TryParse(smtpPortRaw, out var port) ? port : 587;
+
+        _smtpUser =
+            configuration["EmailSettings:SmtpUser"]
+            ?? Environment.GetEnvironmentVariable("SMTP_USER")
+            ?? Environment.GetEnvironmentVariable("EMAIL_USER");
+
+        _smtpPass =
+            configuration["EmailSettings:SmtpPass"]
+            ?? Environment.GetEnvironmentVariable("SMTP_PASS")
+            ?? Environment.GetEnvironmentVariable("EMAIL_PASS");
+
+        var smtpSecureRaw =
+            configuration["EmailSettings:SmtpSecure"]
+            ?? Environment.GetEnvironmentVariable("SMTP_SECURE");
+        if (!string.IsNullOrWhiteSpace(smtpSecureRaw))
+        {
+            _smtpSecure = smtpSecureRaw.Equals("true", StringComparison.OrdinalIgnoreCase);
+        }
+        else
+        {
+            _smtpSecure = _smtpPort == 465 || _smtpPort == 587;
+        }
+
+        _emailFrom =
+            configuration["EmailSettings:EmailFrom"]
+            ?? Environment.GetEnvironmentVariable("EMAIL_FROM")
+            ?? _smtpUser;
+
+        _loginUrl =
+            configuration["EmailSettings:LoginUrl"]
+            ?? configuration["Frontend:LoginUrl"]
+            ?? Environment.GetEnvironmentVariable("APP_LOGIN_URL")
+            ?? Environment.GetEnvironmentVariable("APP_URL")
+            ?? "http://localhost:5173/login";
 
         // Log configuration status
         LogEmailConfig();
@@ -40,7 +79,53 @@ public class EmailService : IEmailService
             $"SMTP_PORT: {(_smtpPort > 0 ? "✅ set" : "❌ missing")}, " +
             $"SMTP_USER: {(_smtpUser != null ? "✅ set" : "❌ missing")}, " +
             $"SMTP_SECURE: {(_smtpSecure ? "✅ true" : "❌ false")}, " +
-            $"EMAIL_FROM: {(_emailFrom != null ? $"✅ {_emailFrom}" : "❌ missing")}");
+            $"EMAIL_FROM: {(_emailFrom != null ? $"✅ {_emailFrom}" : "❌ missing")}, " +
+            $"LOGIN_URL: {(!string.IsNullOrWhiteSpace(_loginUrl) ? $"✅ {_loginUrl}" : "❌ missing")}");
+    }
+
+    private string BuildLoginButtonHtml()
+    {
+        var loginHref = string.IsNullOrWhiteSpace(_loginUrl)
+            ? "http://localhost:5173/login"
+            : _loginUrl.Trim();
+
+        return $@"
+            <div style=""margin: 20px 0;"">
+                <a href=""{loginHref}"" data-login-button=""true"" style=""
+                    display: inline-block;
+                    background-color: #164679;
+                    color: #ffffff;
+                    text-decoration: none;
+                    padding: 10px 18px;
+                    border-radius: 6px;
+                    font-weight: 600;
+                    font-family: Arial, sans-serif;
+                "">Login to DCL System</a>
+            </div>";
+    }
+
+    private string EnsureLoginButtonInEmail(string htmlBody)
+    {
+        if (string.IsNullOrWhiteSpace(htmlBody))
+        {
+            return htmlBody;
+        }
+
+        if (htmlBody.Contains("data-login-button=\"true\"", StringComparison.OrdinalIgnoreCase))
+        {
+            return htmlBody;
+        }
+
+        var loginButtonHtml = BuildLoginButtonHtml();
+        var bodyClosingTag = "</body>";
+        var closingIndex = htmlBody.LastIndexOf(bodyClosingTag, StringComparison.OrdinalIgnoreCase);
+
+        if (closingIndex >= 0)
+        {
+            return htmlBody.Insert(closingIndex, loginButtonHtml + Environment.NewLine);
+        }
+
+        return htmlBody + Environment.NewLine + loginButtonHtml;
     }
 
     // ✅ Generic email sending method (aligns with Node.js sendEmail)
@@ -50,6 +135,8 @@ public class EmailService : IEmailService
         {
             throw new ArgumentException("Email parameters: to, subject, and htmlBody are required");
         }
+
+        htmlBody = EnsureLoginButtonInEmail(htmlBody);
 
         // If SMTP not configured, log and return (non-blocking)
         if (string.IsNullOrWhiteSpace(_smtpHost) || string.IsNullOrWhiteSpace(_smtpUser))
@@ -82,6 +169,124 @@ public class EmailService : IEmailService
             _logger.LogError(ex, $"❌ Failed to send email to {to}. Subject: {subject}");
             // Non-blocking: don't throw, just log the error
         }
+    }
+
+    // ✅ HTML template for checker status changed
+    private string GetDeferralSubmittedHtml(string userName, string deferralNumber, string customerName, int daysSought, string recipientRole)
+    {
+        return $@"
+            <html>
+                <body style=""font-family: Arial, sans-serif; color: #333;"">
+                    <h2>Deferral Submitted</h2>
+                    <p>Hello {userName},</p>
+                    <p>A deferral request has been submitted with details below:</p>
+                    <ul>
+                        <li><strong>Deferral Number:</strong> {deferralNumber}</li>
+                        <li><strong>Customer:</strong> {customerName}</li>
+                        <li><strong>Days Sought:</strong> {daysSought}</li>
+                    </ul>
+                    <p><strong>Recipient:</strong> {recipientRole}</p>
+                    <p>Please log in to the system to review.</p>
+                    <hr>
+                    <p>This is an automated email. Please do not reply.</p>
+                </body>
+            </html>";
+    }
+
+    private string GetDeferralReminderHtml(string userName, string deferralNumber, string customerName)
+    {
+        return $@"
+            <html>
+                <body style=""font-family: Arial, sans-serif; color: #333;"">
+                    <h2>Deferral Reminder</h2>
+                    <p>Hello {userName},</p>
+                    <p>This is a reminder that deferral <strong>{deferralNumber}</strong> for customer <strong>{customerName}</strong> is awaiting your approval.</p>
+                    <p>Please log in to the system and take action.</p>
+                    <hr>
+                    <p>This is an automated email. Please do not reply.</p>
+                </body>
+            </html>";
+    }
+
+    private string GetDeferralApprovalConfirmationHtml(string userName, string deferralNumber, string customerName, string? nextApproverName, bool isFinalApproval)
+    {
+        var nextStep = isFinalApproval
+            ? "This was the final approval step. The deferral is now fully approved."
+            : $"The deferral has now moved to the next approver: <strong>{(string.IsNullOrWhiteSpace(nextApproverName) ? "Next Approver" : nextApproverName)}</strong>.";
+
+        return $@"
+            <html>
+                <body style=""font-family: Arial, sans-serif; color: #333;"">
+                    <h2>Approval Confirmation</h2>
+                    <p>Hello {userName},</p>
+                    <p>You have successfully approved deferral <strong>{deferralNumber}</strong> for customer <strong>{customerName}</strong>.</p>
+                    <p>{nextStep}</p>
+                    <hr>
+                    <p>This is an automated email. Please do not reply.</p>
+                </body>
+            </html>";
+    }
+
+    private string GetDeferralRejectedToRmHtml(string userName, string deferralNumber, string customerName, string rejectionReason, string rejectedByName)
+    {
+        return $@"
+            <html>
+                <body style=""font-family: Arial, sans-serif; color: #333;"">
+                    <h2>Deferral Rejected</h2>
+                    <p>Hello {userName},</p>
+                    <p>Your deferral <strong>{deferralNumber}</strong> for customer <strong>{customerName}</strong> has been rejected by <strong>{rejectedByName}</strong>.</p>
+                    <p><strong>Reason:</strong> {rejectionReason}</p>
+                    <p>Please review and take the next action in the system.</p>
+                    <hr>
+                    <p>This is an automated email. Please do not reply.</p>
+                </body>
+            </html>";
+    }
+
+    private string GetDeferralReturnedToRmHtml(string userName, string deferralNumber, string customerName, string reworkComment, string returnedByName)
+    {
+        return $@"
+            <html>
+                <body style=""font-family: Arial, sans-serif; color: #333;"">
+                    <h2>Deferral Returned for Rework</h2>
+                    <p>Hello {userName},</p>
+                    <p>Your deferral <strong>{deferralNumber}</strong> for customer <strong>{customerName}</strong> has been returned for rework by <strong>{returnedByName}</strong>.</p>
+                    <p><strong>Rework instructions:</strong> {reworkComment}</p>
+                    <p>Please review and update the deferral in the system.</p>
+                    <hr>
+                    <p>This is an automated email. Please do not reply.</p>
+                </body>
+            </html>";
+    }
+
+    private string GetDeferralReturnConfirmationHtml(string userName, string deferralNumber, string customerName, string reworkComment)
+    {
+        return $@"
+            <html>
+                <body style=""font-family: Arial, sans-serif; color: #333;"">
+                    <h2>Return for Rework Recorded</h2>
+                    <p>Hello {userName},</p>
+                    <p>You have successfully returned deferral <strong>{deferralNumber}</strong> for customer <strong>{customerName}</strong> for rework.</p>
+                    <p><strong>Instructions sent to RM:</strong> {reworkComment}</p>
+                    <hr>
+                    <p>This is an automated email. Please do not reply.</p>
+                </body>
+            </html>";
+    }
+
+    private string GetDeferralRejectConfirmationHtml(string userName, string deferralNumber, string customerName, string rejectionReason)
+    {
+        return $@"
+            <html>
+                <body style=""font-family: Arial, sans-serif; color: #333;"">
+                    <h2>Rejection Recorded</h2>
+                    <p>Hello {userName},</p>
+                    <p>You have successfully rejected deferral <strong>{deferralNumber}</strong> for customer <strong>{customerName}</strong>.</p>
+                    <p><strong>Reason recorded:</strong> {rejectionReason}</p>
+                    <hr>
+                    <p>This is an automated email. Please do not reply.</p>
+                </body>
+            </html>";
     }
 
     // ✅ HTML template for checker status changed
@@ -164,10 +369,93 @@ public class EmailService : IEmailService
             </html>";
     }
 
+    private string GetFirstApproverReplacedHtml(string userName, string deferralNumber, string customerName, string replacementName)
+    {
+        return $@"
+            <html>
+                <body style=""font-family: Arial, sans-serif; color: #333;"">
+                    <h2>Approval Flow Updated</h2>
+                    <p>Hello {userName},</p>
+                    <p>You are no longer the first approver for deferral <strong>{deferralNumber}</strong> ({customerName}).</p>
+                    <p><strong>New first approver:</strong> {replacementName}</p>
+                    <p>If you have any questions, please contact the Relationship Manager.</p>
+                    <hr>
+                    <p>This is an automated email. Please do not reply.</p>
+                </body>
+            </html>";
+    }
+
+    private string GetFirstApproverAssignedHtml(string userName, string deferralNumber, string customerName, string replacedName)
+    {
+        return $@"
+            <html>
+                <body style=""font-family: Arial, sans-serif; color: #333;"">
+                    <h2>New First Approver Assignment</h2>
+                    <p>Hello {userName},</p>
+                    <p>You have been assigned as the first approver for deferral <strong>{deferralNumber}</strong> ({customerName}).</p>
+                    <p><strong>Previous first approver:</strong> {replacedName}</p>
+                    <p>Please review and take action in the DCL system.</p>
+                    <hr>
+                    <p>This is an automated email. Please do not reply.</p>
+                </body>
+            </html>";
+    }
+
     public async Task SendCheckerStatusChangedAsync(string toEmail, string userName, string dclNo, string status)
     {
         var subject = $"DCL {dclNo} Status Update";
         var htmlBody = GetCheckerStatusChangedHtml(userName, dclNo, status);
+        await SendEmailAsync(toEmail, subject, htmlBody);
+    }
+
+    public async Task SendDeferralSubmittedAsync(string toEmail, string userName, string deferralNumber, string customerName, int daysSought, string recipientRole)
+    {
+        var subject = $"Deferral Submitted: {deferralNumber}";
+        var htmlBody = GetDeferralSubmittedHtml(userName, deferralNumber, customerName, daysSought, recipientRole);
+        await SendEmailAsync(toEmail, subject, htmlBody);
+    }
+
+    public async Task SendDeferralReminderAsync(string toEmail, string userName, string deferralNumber, string customerName)
+    {
+        var subject = $"Reminder: Deferral {deferralNumber} Awaiting Approval";
+        var htmlBody = GetDeferralReminderHtml(userName, deferralNumber, customerName);
+        await SendEmailAsync(toEmail, subject, htmlBody);
+    }
+
+    public async Task SendDeferralApprovalConfirmationAsync(string toEmail, string userName, string deferralNumber, string customerName, string? nextApproverName, bool isFinalApproval)
+    {
+        var subject = isFinalApproval
+            ? $"Confirmation: Final Approval Recorded for {deferralNumber}"
+            : $"Confirmation: You Approved {deferralNumber}";
+        var htmlBody = GetDeferralApprovalConfirmationHtml(userName, deferralNumber, customerName, nextApproverName, isFinalApproval);
+        await SendEmailAsync(toEmail, subject, htmlBody);
+    }
+
+    public async Task SendDeferralRejectedToRmAsync(string toEmail, string userName, string deferralNumber, string customerName, string rejectionReason, string rejectedByName)
+    {
+        var subject = $"Deferral Rejected: {deferralNumber}";
+        var htmlBody = GetDeferralRejectedToRmHtml(userName, deferralNumber, customerName, rejectionReason, rejectedByName);
+        await SendEmailAsync(toEmail, subject, htmlBody);
+    }
+
+    public async Task SendDeferralReturnedToRmAsync(string toEmail, string userName, string deferralNumber, string customerName, string reworkComment, string returnedByName)
+    {
+        var subject = $"Deferral Returned for Rework: {deferralNumber}";
+        var htmlBody = GetDeferralReturnedToRmHtml(userName, deferralNumber, customerName, reworkComment, returnedByName);
+        await SendEmailAsync(toEmail, subject, htmlBody);
+    }
+
+    public async Task SendDeferralReturnConfirmationAsync(string toEmail, string userName, string deferralNumber, string customerName, string reworkComment)
+    {
+        var subject = $"Confirmation: You Returned {deferralNumber} for Rework";
+        var htmlBody = GetDeferralReturnConfirmationHtml(userName, deferralNumber, customerName, reworkComment);
+        await SendEmailAsync(toEmail, subject, htmlBody);
+    }
+
+    public async Task SendDeferralRejectConfirmationAsync(string toEmail, string userName, string deferralNumber, string customerName, string rejectionReason)
+    {
+        var subject = $"Confirmation: You Rejected {deferralNumber}";
+        var htmlBody = GetDeferralRejectConfirmationHtml(userName, deferralNumber, customerName, rejectionReason);
         await SendEmailAsync(toEmail, subject, htmlBody);
     }
 
@@ -198,6 +486,20 @@ public class EmailService : IEmailService
     {
         var subject = $"DCL {dclNo} Returned by Checker";
         var htmlBody = GetCheckerReturnedHtml(userName, dclNo, checkerName);
+        await SendEmailAsync(toEmail, subject, htmlBody);
+    }
+
+    public async Task SendFirstApproverReplacedAsync(string toEmail, string userName, string deferralNumber, string customerName, string replacementName)
+    {
+        var subject = $"First Approver Replaced: {deferralNumber}";
+        var htmlBody = GetFirstApproverReplacedHtml(userName, deferralNumber, customerName, replacementName);
+        await SendEmailAsync(toEmail, subject, htmlBody);
+    }
+
+    public async Task SendFirstApproverAssignedAsync(string toEmail, string userName, string deferralNumber, string customerName, string replacedName)
+    {
+        var subject = $"New First Approver Assignment: {deferralNumber}";
+        var htmlBody = GetFirstApproverAssignedHtml(userName, deferralNumber, customerName, replacedName);
         await SendEmailAsync(toEmail, subject, htmlBody);
     }
 }

@@ -5,7 +5,7 @@ namespace NCBA.DCL.Services
 {
     public interface IAuthService
     {
-        Task<(int StatusCode, object Body)> RegisterAdminAsync(RegisterAuthDto dto);
-        Task<(int StatusCode, object Body)> LoginAsync(LoginAuthDto dto);
+        Task<(int StatusCode, object Body)> RegisterAdminAsync(RegisterAdminRequest dto);
+        Task<(int StatusCode, object Body)> LoginAsync(LoginRequest dto);
     }
 }

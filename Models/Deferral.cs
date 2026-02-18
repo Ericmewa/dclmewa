@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations.Schema;
 
 namespace NCBA.DCL.Models;
 
@@ -44,6 +45,45 @@ public class Deferral
     public ICollection<Facility> Facilities { get; set; } = new List<Facility>();
     public ICollection<DeferralDocument> Documents { get; set; } = new List<DeferralDocument>();
     public ICollection<Approver> Approvers { get; set; } = new List<Approver>();
+
+    [NotMapped]
+    public string? RmReason { get; set; }
+
+    [NotMapped]
+    public List<DeferralCommentEntry> Comments { get; set; } = new();
+
+    [NotMapped]
+    public string CreatorApprovalStatus { get; set; } = "pending";
+
+    [NotMapped]
+    public string CheckerApprovalStatus { get; set; } = "pending";
+
+    [NotMapped]
+    public string DeferralApprovalStatus { get; set; } = "pending";
+
+    [NotMapped]
+    public DateTime? CreatorApprovalDate { get; set; }
+
+    [NotMapped]
+    public DateTime? CheckerApprovalDate { get; set; }
+
+    [NotMapped]
+    public string? LastReturnedByRole { get; set; }
+}
+
+public class DeferralCommentEntry
+{
+    public string? Text { get; set; }
+    public DateTime? CreatedAt { get; set; }
+    public DeferralCommentAuthor? Author { get; set; }
+    public string? AuthorName { get; set; }
+    public string? AuthorRole { get; set; }
+}
+
+public class DeferralCommentAuthor
+{
+    public string? Name { get; set; }
+    public string? Role { get; set; }
 }
 
 public class Facility
@@ -100,7 +140,11 @@ public enum DeferralStatus
 {
     Pending,
     InReview,
+    PartiallyApproved,
     Approved,
     Rejected,
-    ReturnedForRework
+    ReturnedForRework,
+    CloseRequested,
+    CloseRequestedCreatorApproved,
+    Closed
 }
